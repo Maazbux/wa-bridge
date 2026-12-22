@@ -1,4 +1,5 @@
 import express from 'express';
+import QRCode from 'qrcode';
 import { env } from '../../config/env.js';
 import { requireApiKey } from './middleware/auth.js';
 import {
@@ -9,6 +10,15 @@ import {
 } from '../services/messaging.service.js';
 import { interactiveService } from '../services/interactive.service.js';
 import { broadcastService } from '../services/broadcast.service.js';
+
+function isQrAuthorized(req) {
+  const expectedKey = env.apiKey || process.env.API_KEY;
+  if (!expectedKey) return false;
+
+  const headerKey = req.header('x-api-key');
+  const queryKey = typeof req.query?.key === 'string' ? req.query.key : '';
+  return headerKey === expectedKey || queryKey === expectedKey;
+}
 
 export function createServer(waState) {
   const app = express();
@@ -22,6 +32,56 @@ export function createServer(waState) {
       hasQr: Boolean(waState.qr),
       messaging: getMessagingStats(),
     });
+  });
+
+  app.get('/qr', async (req, res) => {
+    if (!isQrAuthorized(req)) {
+      return res.status(401).json({ ok: false, error: 'UNAUTHORIZED' });
+    }
+
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+
+    if (waState.status === 'connected') {
+      return res.type('html').send(`
+        <!doctype html>
+        <html>
+          <body style="font-family:sans-serif;padding:32px;text-align:center;">
+            <h2>WhatsApp already connected</h2>
+            <p>Session active hai, abhi naye QR ki zaroorat nahi.</p>
+          </body>
+        </html>
+      `);
+    }
+
+    if (!waState.qr) {
+      return res.status(202).type('html').send(`
+        <!doctype html>
+        <html>
+          <head><meta http-equiv="refresh" content="5"></head>
+          <body style="font-family:sans-serif;padding:32px;text-align:center;">
+            <h2>QR abhi ready nahi hai</h2>
+            <p>Status: ${waState.status || 'connecting'} — har 5 second mein refresh ho raha hai...</p>
+          </body>
+        </html>
+      `);
+    }
+
+    try {
+      const qrDataUrl = await QRCode.toDataURL(waState.qr, { width: 320, margin: 2 });
+      return res.type('html').send(`
+        <!doctype html>
+        <html>
+          <head><meta http-equiv="refresh" content="12"></head>
+          <body style="font-family:sans-serif;padding:32px;text-align:center;">
+            <h2>Scan WhatsApp QR</h2>
+            <img src="${qrDataUrl}" alt="WhatsApp QR Code" />
+            <p>Har 12 second mein refresh hota hai. Status: ${waState.status || 'pending'}</p>
+          </body>
+        </html>
+      `);
+    } catch (_err) {
+      return res.status(500).type('html').send('<h3>QR render error</h3>');
+    }
   });
 
   app.post('/v1/actions', requireApiKey, async (req, res) => {
