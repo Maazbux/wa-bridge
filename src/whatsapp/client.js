@@ -134,9 +134,18 @@ export async function initWhatsAppClient() {
           logger.warn({ code, loggedOut }, 'WhatsApp connection closed');
 
           if (loggedOut) {
-            state.status = 'logged_out';
             state.qr = null;
-            logger.error('Logged out from WhatsApp. Clear auth_info and re-pair.');
+            state.status = 'disconnected';
+            reconnectAttempts = 0;
+            logger.warn('Logged out from WhatsApp. Clearing authDir and scheduling fresh QR.');
+            try {
+              for (const entry of fs.readdirSync(env.authDir)) {
+                fs.rmSync(`${env.authDir}/${entry}`, { recursive: true, force: true });
+              }
+            } catch (err) {
+              logger.error({ err: err.message }, 'Failed to clear authDir on logout');
+            }
+            scheduleReconnect();
           } else {
             state.status = 'disconnected';
             scheduleReconnect();
